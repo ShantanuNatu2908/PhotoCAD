@@ -18,8 +18,10 @@
   2. **Geometry Analyst:** Reconciles 6 masked views with Open3D metric ground truth and carved visual hull metadata.
   3. **Parametric Architect:** Generates top-down `CSGFeatureTree` Pydantic ADTs with strict topological constraints + parses conversational `/refine` edits.
   4. **CAD Synthesizer + RAG:** Retrieves verified `build123d` API patterns (`Build123dRAGService`) and emits live unified code diffs.
-  5. **Isolated Sandbox Executor *(Inner Self-Healing Loop)*:** Screens code via strict `ast.parse()` security gates before isolated execution, catching syntax or `BRep_API` errors up to 3 automatic retries.
+  5. **Isolated Sandbox Executor *(Inner Self-Healing Loop)*:** Screens code via strict `ast.parse()` security gates before execution, catching syntax or `BRep_API` errors up to 3 automatic retries. With Modal configured it executes the generated `build123d` script in a network-disabled OpenCascade sandbox (`execution_mode: modal_ocp_sandbox`); otherwise it falls back to a deterministic parametric preview compiler (`execution_mode: zero_heat_ast_compiler`) that does not execute the script.
   6. **Chamfer Distance Validator *(Outer Accuracy Loop)*:** Measures bidirectional Chamfer Distance over 20,000 surface samples against the fused `.PLY` scan ($\le 1.0\text{ mm}$ target tolerance), retaining the lowest-error watertight revision.
+
+> **Execution telemetry is explicit.** Generate/refine responses persist `validation_metrics` and `execution_mode` in the database, and the UI labels output as *build123d executed* or *Preview compiler*. A preview `.STEP`/`.STL` is a parametric approximation for development, not a verified result of the synthesized script.
 * **AutoCAD Ecosystem Interoperability & Interactive 3D Studio (Phase 5):**
   * **4-Page Workflow:**
     * **Page 1: Capture Studio:** Guided 6-axis camera chamber with real-time blur score and upload fallbacks.

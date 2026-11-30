@@ -209,6 +209,16 @@ class AgentOrchestrator:
         gen.status = "completed" if final_status in ("completed", "completed_with_warning") else "failed"  # type: ignore[assignment]
         gen.error_log = final_state.get("compile_error_trace")  # type: ignore[assignment]
 
+        best_metrics: Any = final_state.get("best_metrics")
+        metrics_dict = (
+            best_metrics.model_dump()
+            if hasattr(best_metrics, "model_dump")
+            else (best_metrics if isinstance(best_metrics, dict) else {})
+        )
+        # Durable telemetry: never rely on a transient Python attribute (Issue #14/#8).
+        gen.validation_metrics_json = metrics_dict  # type: ignore[assignment]
+        gen.execution_mode = final_state.get("execution_mode") or "unknown"  # type: ignore[assignment]
+
         if gen_step.exists():
             gen.step_file = f"/storage/cad_exports/{generation_id}.step"  # type: ignore[assignment]
         if gen_stl.exists():
@@ -218,14 +228,6 @@ class AgentOrchestrator:
 
         await self.db.commit()
         await self.db.refresh(gen)
-
-        best_metrics: Any = final_state.get("best_metrics")
-        metrics_dict = (
-            best_metrics.model_dump()
-            if hasattr(best_metrics, "model_dump")
-            else (best_metrics if isinstance(best_metrics, dict) else {})
-        )
-        gen._latest_validation_metrics = metrics_dict
 
         # Broadcast terminal completion envelope
         if self.ws_broadcast:

@@ -166,4 +166,5 @@ export interface CadGeneration {
   error_log?: string;
   created_at: string;
   agent_logs?: AgentLog[];
+  execution_mode?: string;
 }

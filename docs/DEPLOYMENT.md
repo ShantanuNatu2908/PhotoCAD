@@ -48,12 +48,11 @@ Raw camera frames containing user hands are automatically purged while `.STEP`, 
 
 ### Step D: Provision Persistent State & Semantic RAG (v1.1)
 
-1. In Supabase SQL Editor, run the idempotent migrations in order:
-   ```sql
-   -- backend/migrations/001_pgvector_rag.sql
-   -- backend/migrations/002_tenant_columns.sql
+1. Run versioned migrations as a deploy step from `backend/`:
+   ```bash
+   DATABASE_URL="postgresql+asyncpg://..." alembic upgrade head
    ```
-   Confirm `vector` is installed (`SELECT extname FROM pg_extension WHERE extname = 'vector'`) and that `photocad_rag_chunks` has an HNSW index.
+   `alembic/versions/0001_baseline.py` calls the same idempotent migrator used at app startup (`app/core/schema.py`), so a fresh database and a legacy database converge on one schema. The older `backend/migrations/*.sql` files remain as Supabase RLS/pgvector reference scripts. Confirm `vector` is installed (`SELECT extname FROM pg_extension WHERE extname = 'vector'`) and that `photocad_rag_chunks` has an HNSW index.
 2. Set `DATABASE_URL` to the async Supabase connection string. `resolve_checkpointer()` then selects `AsyncPostgresSaver`; if Postgres is unavailable it degrades to `AsyncRedisSaver`, then a durable `FileSaver`, and only then `MemorySaver`. Set `REDIS_URL` to enable the Redis tier.
 3. The RAG service keeps immutable golden chunks as a safe fallback when no vector repository is injected. With `DATABASE_URL` configured, semantic retrieval uses deterministic embeddings plus domain synonyms through `PgVectorRepository`; keyword retrieval remains the last resort.
 4. For authenticated deployments set `JWT_SECRET` (or `SUPABASE_JWT_SECRET`, HS256) and optionally `JWT_ISSUER`. With neither secret set, the API remains in explicit local-developer bypass mode with tenant `public`.

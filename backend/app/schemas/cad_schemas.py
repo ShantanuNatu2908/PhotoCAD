@@ -81,3 +81,6 @@ class CadGenerationResponse(BaseModel):
     error_log: Optional[str]
     created_at: datetime
     agent_logs: Optional[List[AgentLogResponse]] = []
+    # Persisted telemetry (survives restarts / other workers)
+    validation_metrics: Optional[Dict[str, Any]] = None
+    execution_mode: Optional[str] = None

@@ -306,6 +306,7 @@ export const App: React.FC = () => {
       dxf_file: res.artifacts.dxf_url,
       dimensions_mm: res.dimensions_mm,
       created_at: new Date().toISOString(),
+      execution_mode: res.execution_mode,
     });
     if (res.validation_metrics) {
       setValidationMetrics(res.validation_metrics);
@@ -377,13 +378,13 @@ export const App: React.FC = () => {
 
       unsubscribeWs = subscribeScanEvents(activeScanId, handleScanWsEvent);
 
-      let genRes: ScanGenerateApiResponse;
-      if (generationOptions.edgeFinish === 'chamfer') {
-        await generateCadForScan(activeScanId, generationOptions.strictCloud);
-        genRes = await refineCadRevision(activeScanId, 'Add 1.5 mm chamfer', 1);
-      } else {
-        genRes = await generateCadForScan(activeScanId, generationOptions.strictCloud);
-      }
+      // One pipeline run: edge finish is sent with /generate rather than triggering
+      // a full generate followed by a second refine run.
+      const genRes: ScanGenerateApiResponse = await generateCadForScan(
+        activeScanId,
+        generationOptions.strictCloud,
+        generationOptions.edgeFinish
+      );
 
       applyScanGenerationResult(genRes);
       setProgressPct(100);

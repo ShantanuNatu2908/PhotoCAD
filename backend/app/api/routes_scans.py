@@ -1,6 +1,6 @@
 import os
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, cast
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -14,6 +14,7 @@ from app.core.cloud_auth import (
 )
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.generation_versions import create_pending_generation
 from app.core.security import get_current_tenant
 from app.core.tenancy import apply_tenant, find_owned, get_owned, scoped
 from app.models.db_models import AgentLog, CadGeneration, Project, ScanSession
@@ -303,6 +304,9 @@ async def calibrate_metric_scale(
 
 class StrictCloudOptions(BaseModel):
     strict_cloud: bool = False
+    # "chamfer" folds the edge finish into the single generation run instead of
+    # generating once and then running a second refine pipeline.
+    edge_finish: Optional[str] = None
 
 
 @router.post("/{scan_id}/fuse")
@@ -425,6 +429,7 @@ async def _run_scan_cad_generation(
     session: ScanSession,
     db: AsyncSession,
     refinement_prompt: Optional[str] = None,
+    edge_finish: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Creates a new CadGeneration revision, executes the 5-node LangGraph pipeline, and returns artifacts + metrics."""
     from sqlalchemy.future import select
@@ -432,17 +437,12 @@ async def _run_scan_cad_generation(
     from app.main import broadcast_scan_event
     from app.services.agents.orchestrator import AgentOrchestrator
 
-    res = await db.execute(scoped(
-        select(CadGeneration).where(CadGeneration.scan_session_id == scan_id).order_by(CadGeneration.version.desc()),
-        CadGeneration,
-    ))
-    latest = res.scalars().first()
-    version = (latest.version + 1) if latest else 1
+    gen = await create_pending_generation(db, scan_id)
 
-    gen = apply_tenant(CadGeneration(scan_session_id=scan_id, version=version, status="pending"))
-    db.add(gen)
-    await db.commit()
-    await db.refresh(gen)
+    # Fold a requested edge finish into this single pipeline run (Issue #15).
+    effective_instruction = refinement_prompt
+    if not effective_instruction and edge_finish == "chamfer":
+        effective_instruction = "Add a 1.5 mm chamfer to the top outer edges."
 
     async def ws_cb(msg: Dict[str, Any]) -> None:
         await broadcast_scan_event(scan_id, msg)
@@ -450,12 +450,12 @@ async def _run_scan_cad_generation(
     orchestrator = AgentOrchestrator(db=db, ws_broadcast=ws_cb)
     updated_gen = await orchestrator.run_pipeline(
         generation_id=gen.id,
-        views_data=session.views_data or {},
-        scale_ratio=session.scale_px_to_mm or 1.0,
+        views_data=cast(Dict[str, Any], session.views_data or {}),
+        scale_ratio=cast(float, session.scale_px_to_mm or 1.0),
         engine_type="build123d",
         scan_session_id=scan_id,
-        geometry_report_json=session.geometry_report_json,
-        refinement_prompt=refinement_prompt,
+        geometry_report_json=cast(Optional[Dict[str, Any]], session.geometry_report_json),
+        refinement_prompt=effective_instruction,
     )
 
     log_results = await db.execute(
@@ -478,7 +478,15 @@ async def _run_scan_cad_generation(
             "dxf_url": updated_gen.dxf_file,
             "py_url": f"/api/export/{updated_gen.id}/py",
         },
-        "validation_metrics": getattr(updated_gen, "_latest_validation_metrics", None),
+        "validation_metrics": updated_gen.validation_metrics_json,
+        "execution_mode": updated_gen.execution_mode or "unknown",
+        "execution_is_real_cad": updated_gen.execution_mode == "modal_ocp_sandbox",
+        "execution_note": (
+            "build123d script executed in the isolated Modal OpenCascade sandbox."
+            if updated_gen.execution_mode == "modal_ocp_sandbox"
+            else "Preview compiler: generated build123d code was validated by AST rules only; "
+                 "geometry is a deterministic parametric approximation, not script execution."
+        ),
         "active_models": detect_active_pipeline_engines(),
         "agent_logs": [
             {
@@ -518,7 +526,12 @@ async def generate_cad_from_scan(
     session = await get_owned(db, ScanSession, scan_id, detail="Scan session not found")
     if not session:
         raise HTTPException(status_code=404, detail="Scan session not found")
-    return await _run_scan_cad_generation(scan_id=scan_id, session=session, db=db)
+    return await _run_scan_cad_generation(
+        scan_id=scan_id,
+        session=session,
+        db=db,
+        edge_finish=(payload.edge_finish if payload else None),
+    )
 
 
 @router.get("/{scan_id}/revisions/{rev}/artifacts")

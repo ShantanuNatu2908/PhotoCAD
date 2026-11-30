@@ -34,6 +34,7 @@ dependencies = [
     "langgraph-checkpoint-redis>=0.6.0",
     "redis>=8.2.0",
     "psycopg[binary]>=3.3.9",
+    "alembic>=1.13.0",
 ]
 
 [project.optional-dependencies]

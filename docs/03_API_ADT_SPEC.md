@@ -59,6 +59,30 @@
 }
 ~~~
 
+#### `POST /api/v1/scans/{scan_id}/generate` / `POST /api/v1/scans/{scan_id}/refine` — Response
+
+`edge_finish: "chamfer"` on `/generate` folds the chamfer into the single pipeline run (no second refine request). Telemetry is persisted in `cad_generations` and survives restarts.
+
+~~~json
+{
+  "scan_id": "scn_01J9X4K2M8P9Q",
+  "generation_id": "gen_01J9X5A8M3T1Z",
+  "revision": 1,
+  "status": "completed",
+  "dimensions_mm": { "x": 80.0, "y": 50.0, "z": 30.0 },
+  "code": "from build123d import ...",
+  "artifacts": { "step_url": "/api/export/gen_.../step", "stl_url": "/api/export/gen_.../stl", "dxf_url": "/api/export/gen_.../dxf", "py_url": "/api/export/gen_.../py" },
+  "validation_metrics": { "chamfer_mean_mm": 0.42, "is_watertight": true, "passed_tolerance": true },
+  "execution_mode": "modal_ocp_sandbox",
+  "execution_is_real_cad": true,
+  "execution_note": "build123d script executed in the isolated Modal OpenCascade sandbox.",
+  "active_models": { "segmentation": "sam2", "cad_kernel": "build123d" },
+  "agent_logs": []
+}
+~~~
+
+`execution_mode` is `modal_ocp_sandbox` only when the generated script actually ran in the isolated kernel. `zero_heat_ast_compiler` marks a deterministic preview (`execution_is_real_cad: false`).
+
 #### `POST /api/v1/scans/{scan_id}/calibrate` — Request
 ~~~json
 {

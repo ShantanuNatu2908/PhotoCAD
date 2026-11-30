@@ -34,6 +34,7 @@ class PhotoCADGraphState(TypedDict, total=False):
     latest_artifacts: Dict[str, str]            # {"step": ..., "stl": ..., "dxf": ..., "py": ...}
     latest_dimensions_mm: Dict[str, float]
     validation_metrics: Optional[ValidationMetrics]
+    execution_mode: str                         # zero_heat_ast_compiler | modal_ocp_sandbox
 
     # Best-Effort Tracking (Guarantees safest output if outer loop caps out)
     best_code: Optional[str]

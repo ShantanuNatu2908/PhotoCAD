@@ -1,7 +1,17 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Column, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    JSON,
+    Column,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 
 from app.core.database import Base
@@ -53,6 +63,9 @@ class ScanSession(Base):
 
 class CadGeneration(Base):
     __tablename__ = "cad_generations"
+    __table_args__ = (
+        UniqueConstraint("scan_session_id", "version", name="uq_cad_generations_scan_version"),
+    )
 
     id = Column(String(36), primary_key=True, default=generate_uuid)
     scan_session_id = Column(String(36), ForeignKey("scan_sessions.id"), nullable=False)
@@ -73,7 +86,11 @@ class CadGeneration(Base):
     
     # Compiler output / Traceback if failed
     error_log = Column(Text, nullable=True)
-    
+
+    # Durable validation + execution telemetry (Issue #14 / #8)
+    validation_metrics_json = Column(JSON, nullable=True)
+    execution_mode = Column(String(64), nullable=True)
+
     created_at = Column(DateTime(timezone=True), default=utc_now)
 
     # Relationships

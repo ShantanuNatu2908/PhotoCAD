@@ -5,8 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.core.database import AsyncSessionLocal, get_db
+from app.core.generation_versions import create_pending_generation
 from app.core.security import get_current_tenant
-from app.core.tenancy import apply_tenant, get_owned, scoped
+from app.core.tenancy import get_owned, scoped
 from app.models.db_models import AgentLog, CadGeneration, ScanSession
 from app.schemas.cad_schemas import CadGenerationResponse, GenerationTriggerRequest
 from app.services.agents.orchestrator import AgentOrchestrator
@@ -51,23 +52,7 @@ async def trigger_cad_generation(
 ):
     await get_owned(db, ScanSession, req.scan_session_id, detail="Scan session not found")
 
-    result = await db.execute(scoped(
-        select(CadGeneration)
-        .where(CadGeneration.scan_session_id == req.scan_session_id)
-        .order_by(CadGeneration.version.desc()),
-        CadGeneration,
-    ))
-    latest = result.scalars().first()
-    new_version = (latest.version + 1) if latest else 1
-
-    generation = apply_tenant(CadGeneration(
-        scan_session_id=req.scan_session_id,
-        version=new_version,
-        status="pending",
-    ))
-    db.add(generation)
-    await db.commit()
-    await db.refresh(generation)
+    generation = await create_pending_generation(db, req.scan_session_id)
 
     background_tasks.add_task(
         run_pipeline_task,
@@ -90,6 +75,8 @@ async def trigger_cad_generation(
         error_log=generation.error_log,
         created_at=generation.created_at,
         agent_logs=[],
+        validation_metrics=generation.validation_metrics_json,
+        execution_mode=generation.execution_mode,
     )
 
 
@@ -117,4 +104,6 @@ async def get_generation_status(generation_id: str, db: AsyncSession = Depends(g
         error_log=generation.error_log,
         created_at=generation.created_at,
         agent_logs=logs,
+        validation_metrics=generation.validation_metrics_json,
+        execution_mode=generation.execution_mode,
     )

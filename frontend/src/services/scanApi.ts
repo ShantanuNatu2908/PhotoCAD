@@ -228,6 +228,9 @@ export interface ScanGenerateApiResponse {
   validation_metrics?: ValidationMetrics | null;
   agent_logs?: AgentLog[];
   active_models?: ActivePipelineEngines;
+  execution_mode?: string;
+  execution_is_real_cad?: boolean;
+  execution_note?: string;
 }
 
 export async function uploadSingleViewKeyframe(
@@ -246,11 +249,15 @@ export async function uploadSingleViewKeyframe(
   return scanId;
 }
 
-export async function generateCadForScan(scanId: string, strictCloud = false): Promise<ScanGenerateApiResponse> {
+export async function generateCadForScan(
+  scanId: string,
+  strictCloud = false,
+  edgeFinish?: 'clean' | 'fillet' | 'chamfer'
+): Promise<ScanGenerateApiResponse> {
   const res = await fetch(`${API_BASE}/scans/${scanId}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ strict_cloud: strictCloud }),
+    body: JSON.stringify({ strict_cloud: strictCloud, edge_finish: edgeFinish }),
   });
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, 'LangGraph CAD generation failed'));

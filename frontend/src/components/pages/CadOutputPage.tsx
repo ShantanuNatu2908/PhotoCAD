@@ -103,6 +103,20 @@ export const CadOutputPage: React.FC<CadOutputPageProps> = ({
               {activeEngines.segmentation} • {activeEngines.cad_kernel}
             </span>
           )}
+          {generation?.execution_mode && (
+            <span
+              title={generation.execution_mode === 'modal_ocp_sandbox'
+                ? 'The generated build123d script was executed in the isolated kernel.'
+                : 'Preview only: the generated build123d script was AST-checked but not executed.'}
+              className={`px-2 py-0.5 rounded border text-[10px] font-mono ${
+                generation.execution_mode === 'modal_ocp_sandbox'
+                  ? 'bg-emerald-950/60 border-emerald-700 text-emerald-300'
+                  : 'bg-amber-950/50 border-amber-700/70 text-amber-200'
+              }`}
+            >
+              {generation.execution_mode === 'modal_ocp_sandbox' ? 'build123d executed' : 'Preview compiler'} · {generation.execution_mode}
+            </span>
+          )}
         </div>
 
         {/* Navigation, Stream Drawer & Export Actions */}

@@ -42,6 +42,7 @@ async def sandbox_executor_node(state: PhotoCADGraphState) -> Dict[str, Any]:
         return {
             "compile_error_trace": res.error_trace,
             "compile_retries": next_retry,
+            "execution_mode": res.execution_mode,
             "event_log": [err_event],
         }
 
@@ -69,5 +70,6 @@ async def sandbox_executor_node(state: PhotoCADGraphState) -> Dict[str, Any]:
             "dxf_path": res.dxf_path or "",
         },
         "latest_dimensions_mm": res.dimensions_mm,
+        "execution_mode": res.execution_mode,
         "event_log": [ok_event],
     }
