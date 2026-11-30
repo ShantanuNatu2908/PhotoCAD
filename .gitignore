@@ -57,6 +57,11 @@ storage/*.sqlite
 storage/checkpoints.json
 storage/checkpoints.json.*.tmp
 
+# Local agent state / gate ledgers
+.unlazy/
+.unlazy-hook-state.json
+.claude/settings.local.json
+
 # IDE & OS
 .vscode/
 .idea/
