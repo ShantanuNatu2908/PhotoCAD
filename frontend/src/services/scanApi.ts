@@ -10,8 +10,44 @@ import type {
   ValidationMetrics,
 } from '../types/cad';
 
-export const BACKEND_ORIGIN = 'http://localhost:8000';
+const configuredOrigin = (import.meta.env.VITE_API_BASE as string | undefined)?.trim();
+export const BACKEND_ORIGIN = (configuredOrigin || 'http://localhost:8000').replace(/\/$/, '');
 export const API_BASE = `${BACKEND_ORIGIN}/api`;
+
+type TokenProvider = () => string | null;
+
+let tokenProvider: TokenProvider = () => {
+  try {
+    return window.localStorage.getItem('photocad_access_token');
+  } catch {
+    return null;
+  }
+};
+
+/** Allows the host app to supply a Supabase/JWT token without coupling this service to an auth SDK. */
+export function setAuthTokenProvider(provider: TokenProvider): void {
+  tokenProvider = provider;
+}
+
+export function getAuthToken(): string | null {
+  try {
+    return tokenProvider();
+  } catch {
+    return null;
+  }
+}
+
+function authHeaders(): Record<string, string> {
+  const token = getAuthToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const auth = authHeaders();
+  Object.entries(auth).forEach(([key, value]) => headers.set(key, value));
+  return fetch(`${API_BASE}${path}`, { ...init, headers });
+}
 
 interface CreateScanResponse {
   scan_id: string;
@@ -48,7 +84,7 @@ export async function createScanSession(
   projectId: string,
   title = '6-Axis Handheld Scan'
 ): Promise<CreateScanResponse> {
-  const res = await fetch(`${API_BASE}/scans`, {
+  const res = await apiFetch('/scans', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ project_id: projectId, title }),
@@ -60,9 +96,12 @@ export async function createScanSession(
 }
 
 export async function uploadKeyframeBinary(uploadUrl: string, blob: Blob): Promise<void> {
+  const isBackendUpload = uploadUrl.startsWith(API_BASE) || uploadUrl.startsWith(`${BACKEND_ORIGIN}/`);
+  const headers: Record<string, string> = { 'Content-Type': 'image/png' };
+  if (isBackendUpload) Object.assign(headers, authHeaders());
   const res = await fetch(uploadUrl, {
     method: 'PUT',
-    headers: { 'Content-Type': 'image/png' },
+    headers,
     body: blob,
   });
   if (!res.ok) {
@@ -75,14 +114,13 @@ export async function confirmKeyframeView(
   side: AxisView,
   capture: KeyframeCapture
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/views/${side}/confirm`, {
+  const res = await apiFetch(`/scans/${scanId}/views/${side}/confirm`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       blur_score: capture.blurScore,
       width_px: capture.width,
       height_px: capture.height,
-      manual_override: true,
     }),
   });
   if (!res.ok) {
@@ -91,7 +129,7 @@ export async function confirmKeyframeView(
 }
 
 export async function fetchSavedScans(): Promise<SavedScanItem[]> {
-  const res = await fetch(`${API_BASE}/scans`);
+  const res = await apiFetch('/scans');
   if (!res.ok) {
     throw new Error(await parseErrorMessage(res, 'Failed to load saved scans'));
   }
@@ -102,7 +140,7 @@ export async function submitCalibration(
   scanId: string,
   spec: CalibrationSpec
 ): Promise<void> {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/calibrate`, {
+  const res = await apiFetch(`/scans/${scanId}/calibrate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(spec),
@@ -113,7 +151,7 @@ export async function submitCalibration(
 }
 
 export async function triggerCvFusion(scanId: string, strictCloud = false): Promise<ScanFusionResponse> {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/fuse`, {
+  const res = await apiFetch(`/scans/${scanId}/fuse`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ strict_cloud: strictCloud }),
@@ -126,7 +164,7 @@ export async function triggerCvFusion(scanId: string, strictCloud = false): Prom
 
 export async function fetchActiveEngines(): Promise<ActivePipelineEngines | null> {
   try {
-    const res = await fetch(`${API_BASE}/health/cloud`);
+    const res = await apiFetch('/health/cloud');
     if (!res.ok) return null;
     const data = (await res.json()) as { active_engines?: ActivePipelineEngines };
     return data.active_engines || null;
@@ -139,7 +177,9 @@ export function subscribeScanEvents(
   scanId: string,
   onEvent: (ev: ScanWsEvent) => void
 ): () => void {
-  const wsUrl = BACKEND_ORIGIN.replace(/^http/, 'ws') + `/ws/v1/scans/${scanId}`;
+  const token = getAuthToken();
+  const query = token ? `?access_token=${encodeURIComponent(token)}` : '';
+  const wsUrl = BACKEND_ORIGIN.replace(/^http/, 'ws') + `/ws/v1/scans/${scanId}${query}`;
   let socket: WebSocket | null = null;
   try {
     socket = new WebSocket(wsUrl);
@@ -178,9 +218,11 @@ export async function uploadAndRunCvFusion(
   strictCloud = false
 ): Promise<ScanFusionResponse> {
   let scanId = existingScanId && !existingScanId.startsWith('demo-') ? existingScanId : null;
+  let uploadUrls: Record<string, string> | null = null;
   if (!scanId) {
     const session = await createScanSession(projectId);
     scanId = session.scan_id;
+    uploadUrls = session.upload_urls;
   }
 
   const unsubscribe = onWsEvent ? subscribeScanEvents(scanId, onWsEvent) : () => {};
@@ -190,7 +232,7 @@ export async function uploadAndRunCvFusion(
     await Promise.all(
       sides.map(async (side) => {
         const cap = captures[side]!;
-        const uploadUrl = `${API_BASE}/scans/${scanId}/views/${side}/upload`;
+        const uploadUrl = uploadUrls?.[side] || `${API_BASE}/scans/${scanId}/views/${side}/upload`;
         await uploadKeyframeBinary(uploadUrl, cap.blob);
         await confirmKeyframeView(scanId!, side, cap);
       })
@@ -209,7 +251,12 @@ export function resolveBackendAssetUrl(pathOrUrl?: string): string | undefined {
   if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://') || pathOrUrl.startsWith('blob:') || pathOrUrl.startsWith('data:')) {
     return pathOrUrl;
   }
-  return `${BACKEND_ORIGIN}${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+  const path = `${pathOrUrl.startsWith('/') ? '' : '/'}${pathOrUrl}`;
+  if (path.startsWith('/api/assets/')) {
+    const token = getAuthToken();
+    if (token) return `${BACKEND_ORIGIN}${path}?access_token=${encodeURIComponent(token)}`;
+  }
+  return `${BACKEND_ORIGIN}${path}`;
 }
 
 export interface ScanGenerateApiResponse {
@@ -237,17 +284,19 @@ export async function uploadSingleViewKeyframe(
   capture: KeyframeCapture
 ): Promise<string> {
   let scanId = existingScanId;
+  let uploadUrl = '';
   if (!scanId || scanId.startsWith('demo-')) {
     const session = await createScanSession(projectId);
     scanId = session.scan_id;
+    uploadUrl = session.upload_urls[side];
   }
-  await uploadKeyframeBinary(`${API_BASE}/scans/${scanId}/views/${side}/upload`, capture.blob);
+  await uploadKeyframeBinary(uploadUrl || `${API_BASE}/scans/${scanId}/views/${side}/upload`, capture.blob);
   await confirmKeyframeView(scanId, side, capture);
   return scanId;
 }
 
 export async function generateCadForScan(scanId: string, strictCloud = false): Promise<ScanGenerateApiResponse> {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/generate`, {
+  const res = await apiFetch(`/scans/${scanId}/generate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ strict_cloud: strictCloud }),
@@ -263,7 +312,7 @@ export async function refineCadRevision(
   instruction: string,
   baseRevision = 1
 ): Promise<ScanGenerateApiResponse> {
-  const res = await fetch(`${API_BASE}/scans/${scanId}/refine`, {
+  const res = await apiFetch(`/scans/${scanId}/refine`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ base_revision: baseRevision, instruction }),

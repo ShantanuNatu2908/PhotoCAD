@@ -466,8 +466,8 @@ export const App: React.FC = () => {
     for (const side of item.confirmed_sides) {
       hydratedViews[side] = {
         view: side,
-        image_url: resolveBackendAssetUrl(`/storage/uploads/${item.scan_id}/${side}.png`) || '',
-        masked_url: resolveBackendAssetUrl(`/storage/processed_edges/${item.scan_id}/${side}_masked.png`),
+        image_url: resolveBackendAssetUrl(`/api/assets/uploads/${item.scan_id}/${side}.png`) || '',
+        masked_url: resolveBackendAssetUrl(`/api/assets/processed_edges/${item.scan_id}/${side}_masked.png`),
         original_resolution: [640, 480],
         features_detected: 0,
         primary_dimensions_mm: [80, 50],

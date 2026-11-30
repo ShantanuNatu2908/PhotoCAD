@@ -1,10 +1,11 @@
+import os
 from contextlib import asynccontextmanager
 from typing import Dict, List
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
+from app.api.routes_assets import router as assets_router
 from app.api.routes_export import router as export_router
 from app.api.routes_generate import router as generate_router
 from app.api.routes_projects import router as projects_router
@@ -57,17 +58,27 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS Middleware (Enable for frontend dev server)
+def _cors_origins() -> list[str]:
+    """Explicit origin allowlist; wildcard is never combined with credentials."""
+    configured = os.getenv("CORS_ORIGINS", "").strip()
+    if configured:
+        return [origin.strip() for origin in configured.split(",") if origin.strip()]
+    if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        return []
+    return ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
+_cors_allowlist = _cors_origins()
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_allowlist,
+    allow_credentials=bool(_cors_allowlist),
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Mount storage directory for static access (uploaded images, edge maps, STL files)
-app.mount("/storage", StaticFiles(directory=str(settings.STORAGE_DIR)), name="storage")
+# Assets are served only through the tenant-checked /api/assets route. The old
+# /storage mount exposed the SQLite database and LangGraph checkpoints.
 
 # Include API Routers under both /api and /api/v1 regardless of .env API_V1_PREFIX
 _mount_prefixes = []
@@ -77,6 +88,7 @@ for _p in ("/api", "/api/v1", settings.API_V1_PREFIX.rstrip("/")):
 
 for _idx, _prefix in enumerate(_mount_prefixes):
     _in_schema = _idx == 0
+    app.include_router(assets_router, prefix=_prefix, include_in_schema=_in_schema)
     app.include_router(projects_router, prefix=_prefix, include_in_schema=_in_schema)
     app.include_router(scans_router, prefix=_prefix, include_in_schema=_in_schema)
     app.include_router(generate_router, prefix=_prefix, include_in_schema=_in_schema)

@@ -14,7 +14,7 @@ from app.core.cloud_auth import (
 )
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.security import get_current_tenant
+from app.core.security import auth_enabled, get_current_tenant
 from app.core.tenancy import apply_tenant, find_owned, get_owned, scoped
 from app.models.db_models import AgentLog, CadGeneration, Project, ScanSession
 from app.schemas.adt import CalibrationSpec, CaptureSide
@@ -40,7 +40,6 @@ class ViewConfirmRequest(BaseModel):
     width_px: int = Field(default=1920, ge=1)
     height_px: int = Field(default=1080, ge=1)
     image_url: Optional[str] = None
-    manual_override: bool = False
 
 
 @router.get("")
@@ -129,7 +128,11 @@ async def create_scan_session(
     """
     project = await find_owned(db, Project, payload.project_id)
     if not project:
-        # Auto-create fallback project if not found in dev mode
+        # Dev-only convenience: create a public project when auth is disabled.
+        # With auth enabled, a missing or foreign id is always a 404, and a row
+        # owned by another tenant is never adopted even in dev mode.
+        if auth_enabled() or await db.get(Project, payload.project_id) is not None:
+            raise HTTPException(status_code=404, detail="Project not found")
         project = apply_tenant(Project(id=payload.project_id, name=payload.title, unit="mm"))
         db.add(project)
         await db.commit()
@@ -199,7 +202,7 @@ async def upload_raw_keyframe_bytes(
         "scan_id": scan_id,
         "side": side_lower,
         "bytes_written": len(raw_bytes),
-        "image_url": f"/storage/{object_key}",
+        "image_url": f"/api/assets/{object_key}",
     }
 
 
@@ -223,7 +226,7 @@ async def confirm_view_keyframe(
     if side_lower not in valid_sides:
         raise HTTPException(status_code=400, detail=f"Invalid capture side '{side}'. Must be one of {valid_sides}")
 
-    is_sharp = bool(payload.manual_override or payload.blur_score >= 120.0)
+    is_sharp = bool(payload.blur_score >= 120.0)
     view_status = "confirmed" if is_sharp else "rejected_blur"
 
     views = dict(session.views_data or {})
@@ -233,7 +236,7 @@ async def confirm_view_keyframe(
         "is_sharp": is_sharp,
         "width_px": payload.width_px,
         "height_px": payload.height_px,
-        "image_url": payload.image_url or f"/storage/uploads/{scan_id}/{side_lower}.png"
+        "image_url": payload.image_url or f"/api/assets/uploads/{scan_id}/{side_lower}.png"
     }
 
     session.views_data = views

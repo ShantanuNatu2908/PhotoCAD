@@ -403,11 +403,11 @@ class CVPipelineService:
             m_key = f"processed_edges/{scan_id}/{side}_masked.png"
             if side in masked_pngs:
                 r2_storage.save_local_bytes(m_key, masked_pngs[side])
-                masked_urls[side] = f"/storage/{m_key}"
+                masked_urls[side] = f"/api/assets/{m_key}"
             else:
-                masked_urls[side] = (views_data.get(side) or {}).get("image_url", f"/storage/uploads/{scan_id}/{side}.png")
+                masked_urls[side] = (views_data.get(side) or {}).get("image_url", f"/api/assets/uploads/{scan_id}/{side}.png")
 
-        ply_url = f"/storage/{ply_key}"
+        ply_url = f"/api/assets/{ply_key}"
 
         await cls.emit_ws_event(
             ws_broadcast,

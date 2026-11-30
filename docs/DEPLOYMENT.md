@@ -56,9 +56,11 @@ Raw camera frames containing user hands are automatically purged while `.STEP`, 
    Confirm `vector` is installed (`SELECT extname FROM pg_extension WHERE extname = 'vector'`) and that `photocad_rag_chunks` has an HNSW index.
 2. Set `DATABASE_URL` to the async Supabase connection string. `resolve_checkpointer()` then selects `AsyncPostgresSaver`; if Postgres is unavailable it degrades to `AsyncRedisSaver`, then a durable `FileSaver`, and only then `MemorySaver`. Set `REDIS_URL` to enable the Redis tier.
 3. The RAG service keeps immutable golden chunks as a safe fallback when no vector repository is injected. With `DATABASE_URL` configured, semantic retrieval uses deterministic embeddings plus domain synonyms through `PgVectorRepository`; keyword retrieval remains the last resort.
-4. For authenticated deployments set `JWT_SECRET` (or `SUPABASE_JWT_SECRET`, HS256) and optionally `JWT_ISSUER`. With neither secret set, the API remains in explicit local-developer bypass mode with tenant `public`.
-5. Set `PHOTOCAD_SMOOTH_SURFACES=true` only after consumers accept an `OPEN_SHELL` B-spline representation alongside the authoritative watertight STEP. The flag adds C2 patch metadata to `visual_hull.json` for both Modal and Zero-Heat fusion paths.
-6. Verify the deployment contract locally before shipping:
+4. For authenticated deployments set `JWT_SECRET`/`SUPABASE_JWT_SECRET` (HS256) or `JWT_JWKS_URL` with `JWT_ALGORITHMS` for asymmetric providers, and optionally `JWT_ISSUER`/`JWT_AUDIENCE`. With none configured, the API remains in explicit local-developer bypass mode with tenant `public`. The frontend reads the token from `localStorage.photocad_access_token` (override with `setAuthTokenProvider`) and sends it on REST, WebSocket, and asset URLs.
+5. Set `CORS_ORIGINS` to an explicit comma-separated allowlist. Wildcard origins are never combined with credentials; production with no allowlist rejects browser preflights. Set `VITE_API_BASE` and `PUBLIC_API_BASE` to the deployed backend origin.
+6. Asset files are no longer served from a public `/storage` mount. All images, `.PLY`, `.STEP`, `.DXF`, and `.STL` downloads go through `/api/assets/{kind}/{owner_id}/{filename}`, which verifies tenant ownership; the local SQLite DB and checkpointer files are not web-accessible.
+7. Set `PHOTOCAD_SMOOTH_SURFACES=true` only after consumers accept an `OPEN_SHELL` B-spline representation alongside the authoritative watertight STEP. The flag adds C2 patch metadata to `visual_hull.json` for both Modal and Zero-Heat fusion paths.
+8. Verify the deployment contract locally before shipping:
    ```bash
    node scripts/verify.mjs baseline
    node scripts/verify.mjs cicd

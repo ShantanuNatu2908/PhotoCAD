@@ -66,10 +66,15 @@ def test_project_is_private_to_its_tenant(monkeypatch):
 
 def test_scan_session_is_private_to_its_tenant(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", SECRET)
-    project_id = f"proj_scan_auth_{uuid.uuid4().hex[:8]}"
+    project = client.post(
+        "/api/projects",
+        json={"name": f"Scan auth project {uuid.uuid4().hex[:8]}"},
+        headers=_headers("tenant-c"),
+    )
+    assert project.status_code == 200
     created = client.post(
         "/api/scans",
-        json={"project_id": project_id},
+        json={"project_id": project.json()["id"]},
         headers=_headers("tenant-c"),
     )
     assert created.status_code == 200
@@ -81,9 +86,15 @@ def test_scan_session_is_private_to_its_tenant(monkeypatch):
 
 def test_websocket_handshake_rejects_foreign_tenant(monkeypatch):
     monkeypatch.setenv("JWT_SECRET", SECRET)
+    project = client.post(
+        "/api/projects",
+        json={"name": f"WS auth project {uuid.uuid4().hex[:8]}"},
+        headers=_headers("tenant-e"),
+    )
+    assert project.status_code == 200
     created = client.post(
         "/api/scans",
-        json={"project_id": f"proj_ws_auth_{uuid.uuid4().hex[:8]}"},
+        json={"project_id": project.json()["id"]},
         headers=_headers("tenant-e"),
     )
     scan_id = created.json()["scan_id"]

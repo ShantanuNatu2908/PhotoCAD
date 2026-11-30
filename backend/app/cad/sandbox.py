@@ -265,7 +265,7 @@ class CadSandboxExecutor:
                 dxf_path.write_bytes(base64.b64decode(res["dxf_b64"]))
                 py_path.write_text(code, encoding="utf-8")
 
-                rel_prefix = f"/storage/cad_exports/{scan_id}"
+                rel_prefix = f"/api/assets/cad_exports/{scan_id}"
                 return SandboxExecutionResult(
                     success=True,
                     execution_mode="modal_ocp_sandbox",
@@ -330,7 +330,7 @@ class CadSandboxExecutor:
             write_orthographic_dxf(dxf_path, dims["x"], dims["y"], dims["z"], hole_radius_mm=hole_rad)
         py_path.write_text(code, encoding="utf-8")
 
-        rel_prefix = f"/storage/cad_exports/{scan_id}"
+        rel_prefix = f"/api/assets/cad_exports/{scan_id}"
         return SandboxExecutionResult(
             success=True,
             execution_mode="zero_heat_ast_compiler",

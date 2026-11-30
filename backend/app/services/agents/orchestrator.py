@@ -182,7 +182,7 @@ class AgentOrchestrator:
         best_dims = final_state.get("best_dimensions_mm") or {}
         final_status = final_state.get("final_status", "failed")
 
-        # Promote best artifacts to `/storage/cad_exports/{generation_id}.{ext}` so download route finds them
+        # Promote best artifacts to the flat export directory; URLs use the tenant-checked asset route.
         gen_step = settings.EXPORTS_DIR / f"{generation_id}.step"
         gen_stl = settings.EXPORTS_DIR / f"{generation_id}.stl"
         gen_dxf = settings.EXPORTS_DIR / f"{generation_id}.dxf"
@@ -210,11 +210,11 @@ class AgentOrchestrator:
         gen.error_log = final_state.get("compile_error_trace")  # type: ignore[assignment]
 
         if gen_step.exists():
-            gen.step_file = f"/storage/cad_exports/{generation_id}.step"  # type: ignore[assignment]
+            gen.step_file = f"/api/assets/cad_exports/{generation_id}/{generation_id}.step"  # type: ignore[assignment]
         if gen_stl.exists():
-            gen.stl_file = f"/storage/cad_exports/{generation_id}.stl"  # type: ignore[assignment]
+            gen.stl_file = f"/api/assets/cad_exports/{generation_id}/{generation_id}.stl"  # type: ignore[assignment]
         if gen_dxf.exists():
-            gen.dxf_file = f"/storage/cad_exports/{generation_id}.dxf"  # type: ignore[assignment]
+            gen.dxf_file = f"/api/assets/cad_exports/{generation_id}/{generation_id}.dxf"  # type: ignore[assignment]
 
         await self.db.commit()
         await self.db.refresh(gen)

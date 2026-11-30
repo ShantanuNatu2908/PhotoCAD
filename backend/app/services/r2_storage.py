@@ -65,8 +65,8 @@ class R2StorageService:
         """
         clean_key = object_key.lstrip("/")
         if not self.is_r2_configured:
-            # Local dev routing under FastAPI `/storage` or `/api/scans/...`
-            return f"/storage/{clean_key}"
+            # Local dev routing goes through the tenant-checked asset endpoint.
+            return f"/api/assets/{clean_key}"
 
         host = f"{self.account_id}.r2.cloudflarestorage.com"
         now = datetime.now(timezone.utc)
