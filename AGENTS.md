@@ -14,10 +14,10 @@
 2. **No OpenCV Canny Edge Reconstruction:** Never build 3D CAD geometry from 2D OpenCV Canny/Otsu contours. Handheld object capture MUST follow: `Uncompressed PNG Keyframes -> SAM 2.1/3.1 Masking -> Depth Anything 3 (DA3) -> Open3D Fusion -> LangGraph -> build123d`.
 3. **Strict Monorepo Boundaries:**
    * `frontend/`: React 19 + TypeScript + Vite + React Three Fiber (zero Python).
-   * `backend/`: FastAPI + Async SQLAlchemy 2.0 + LangGraph + ARQ (zero PyTorch / CUDA).
+   * `backend/`: FastAPI + Async SQLAlchemy 2.0 + LangGraph (zero PyTorch / CUDA). Jobs are synchronous or FastAPI `BackgroundTask` today; ARQ is a planned migration, not an active worker.
    * `gpu_workers/`: Modal serverless functions (`@app.function(gpu="L4")`) running PyTorch, SAM, Depth Anything 3, and Open3D.
 4. **Binary Blob Hygiene:** Never store raw images, `.PLY` point clouds, or `.STEP`/`.STL` binaries in PostgreSQL or Redis. Store all binary assets in Cloudflare R2 and persist only object keys.
-5. **Mandatory Sandbox Isolation:** Never call `exec()`, `eval()`, or run LLM-generated `build123d` code directly inside the FastAPI or ARQ worker process. Always route execution through `backend/app/cad/sandbox.py` (AST checker + isolated Modal/gVisor sandbox).
+5. **Mandatory Sandbox Isolation:** Never call `exec()`, `eval()`, or run LLM-generated `build123d` code directly inside the FastAPI process or a background task. Always route execution through `backend/app/cad/sandbox.py` (AST checker + isolated Modal/gVisor sandbox).
 
 ---
 
@@ -26,7 +26,7 @@
 | Layer | Approved Libraries | Explicitly Banned |
 | :--- | :--- | :--- |
 | **Python Tooling** | Python `3.12`, `uv`, `ruff`, `mypy`, `pytest` | `pipenv`, `poetry`, Python `< 3.11` |
-| **Backend API** | `fastapi`, `pydantic>=2.7`, `sqlalchemy[asyncio]>=2.0`, `arq` | `flask`, `django`, sync `psycopg2` |
+| **Backend API** | `fastapi`, `pydantic>=2.7`, `sqlalchemy[asyncio]>=2.0` (`arq` planned, not active) | `flask`, `django`, sync `psycopg2` |
 | **Agents & RAG** | `langgraph`, `langgraph-checkpoint-redis` (or `postgres`), `pgvector`, `langchain-google-genai`, `langchain-anthropic` | Unstructured regex-parsed LLM chains, `AutoGPT` |
 | **CAD Kernel** | `build123d` (primary), `ocp` (OpenCascade) | `OpenSCAD` CLI as primary kernel, mesh-only Booleans |
 | **CV / 3D GPU** | `modal`, `torch` (`FP16`/`BF16`), `sam2`/`sam3`, `depth-anything-3`, `open3d` | Local Colab/Kaggle ngrok tunnels, `FP32`-only inference |

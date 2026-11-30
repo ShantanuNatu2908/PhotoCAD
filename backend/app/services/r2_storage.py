@@ -76,7 +76,8 @@ class R2StorageService:
         service = "s3"
         credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
 
-        canonical_uri = "/" + quote(f"{self.bucket}/{clean_key}", safe="/-_.~")
+        object_path = f"{self.bucket}/{clean_key}" if clean_key else self.bucket
+        canonical_uri = "/" + quote(object_path, safe="/-_.~")
         query_params = {
             "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
             "X-Amz-Credential": f"{self.access_key}/{credential_scope}",

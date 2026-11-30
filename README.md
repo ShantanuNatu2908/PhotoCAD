@@ -78,6 +78,7 @@ PhotoCAD/
 ```powershell
 .\start.ps1
 ```
+`start.ps1` bootstraps missing `uv`/`npm` environments from a clean clone, launches both services, and polls `/health` before reporting success. It exits non-zero if either service fails to start.
 
 ### 2. Manual Backend & Frontend Launch
 ```bash

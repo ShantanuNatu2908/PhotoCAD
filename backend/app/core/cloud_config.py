@@ -7,13 +7,22 @@ Monitors connection health to:
 2. Upstash / Redis 8.0+ (ARQ & LangGraph Checkpoints)
 3. Cloudflare R2 (S3-Compatible Binary Blob Storage)
 4. Modal Serverless GPU (NVIDIA L4 Cloud Compute)
+
+Every configured tier is probed with a real request. Missing optional
+credentials are reported as `not_configured`, never as a successful connection.
 """
+
+from __future__ import annotations
 
 import asyncio
 import os
 import sqlite3
+from pathlib import Path
+from time import perf_counter
 from typing import Any, Dict
+from urllib.parse import unquote
 
+import httpx
 from sqlalchemy import text
 
 from app.core.cloud_auth import (
@@ -23,6 +32,19 @@ from app.core.cloud_auth import (
 )
 from app.core.config import settings
 from app.core.database import AsyncSessionLocal
+from app.services.r2_storage import R2StorageService
+
+
+def _sqlite_path_from_url(url: str) -> Path:
+    """Extracts the database file path from DATABASE_URL (Issue #13)."""
+    for prefix in ("sqlite+aiosqlite:///", "sqlite:///"):
+        if url.startswith(prefix):
+            raw = unquote(url[len(prefix):]).split("?", 1)[0]
+            path = Path(raw)
+            if not path.is_absolute():
+                path = (settings.BASE_DIR / path).resolve()
+            return path
+    raise ValueError(f"Unsupported SQLite DATABASE_URL: {url}")
 
 
 class CloudHealthService:
@@ -31,97 +53,150 @@ class CloudHealthService:
     @staticmethod
     async def check_database() -> Dict[str, Any]:
         """Tests relational database (Supabase PostgreSQL / SQLite fallback) connectivity."""
+        started = perf_counter()
         try:
             if "sqlite" in settings.DATABASE_URL:
-                db_path = settings.STORAGE_DIR / "photocad.db"
-                conn = sqlite3.connect(str(db_path))
-                cur = conn.cursor()
-                cur.execute("SELECT 1")
-                val = cur.fetchone()[0]
-                conn.close()
+                db_path = _sqlite_path_from_url(settings.DATABASE_URL)
+                if not db_path.exists():
+                    return {
+                        "tier": "Warm (Relational & pgvector)",
+                        "engine": "SQLite (Local Dev Fallback)",
+                        "status": "error",
+                        "path": str(db_path),
+                        "message": "SQLite database file does not exist",
+                        "latency_ms": round((perf_counter() - started) * 1000, 2),
+                    }
+                uri = f"{db_path.resolve().as_uri()}?mode=ro"
+                conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+                try:
+                    val = conn.execute("SELECT 1").fetchone()[0]
+                finally:
+                    conn.close()
                 return {
                     "tier": "Warm (Relational & pgvector)",
                     "engine": "SQLite (Local Dev Fallback)",
+                    "path": str(db_path),
                     "status": "connected" if val == 1 else "degraded",
-                    "latency_ms": 0.5
+                    "latency_ms": round((perf_counter() - started) * 1000, 2),
                 }
-            else:
-                async with AsyncSessionLocal() as session:
-                    result = await session.execute(text("SELECT 1"))
-                    val = result.scalar()
-                    return {
-                        "tier": "Warm (Relational & pgvector)",
-                        "engine": "PostgreSQL (Supabase)",
-                        "status": "connected" if val == 1 else "degraded",
-                        "latency_ms": 1.2
-                    }
-        except Exception as e:
+
+            async with AsyncSessionLocal() as session:
+                val = (await session.execute(text("SELECT 1"))).scalar()
+            return {
+                "tier": "Warm (Relational & pgvector)",
+                "engine": "PostgreSQL (Supabase)",
+                "status": "connected" if val == 1 else "degraded",
+                "latency_ms": round((perf_counter() - started) * 1000, 2),
+            }
+        except Exception as exc:
             return {
                 "tier": "Warm (Relational & pgvector)",
                 "status": "error",
-                "message": str(e)
+                "message": str(exc),
+                "latency_ms": round((perf_counter() - started) * 1000, 2),
             }
 
     @staticmethod
     async def check_redis() -> Dict[str, Any]:
         """Tests Redis connectivity (Upstash / Redis Cloud)."""
         redis_url = os.getenv("REDIS_URL", "")
+        base = {
+            "tier": "Hot (ARQ Queue & Checkpoints)",
+            "provider": "Upstash / Redis Cloud",
+        }
         if not redis_url or "your-endpoint" in redis_url:
             return {
-                "tier": "Hot (ARQ Queue & Checkpoints)",
-                "provider": "Upstash / Redis Cloud",
-                "status": "dev_mock_connected",
-                "note": "Provide REDIS_URL in .env for production cluster connectivity."
+                **base,
+                "status": "not_configured",
+                "note": "Provide REDIS_URL in .env for production cluster connectivity.",
             }
 
+        started = perf_counter()
         try:
             import redis.asyncio as aioredis
-            r = aioredis.from_url(redis_url, socket_timeout=2)
-            await r.ping()
-            await r.aclose()
+
+            client = aioredis.from_url(
+                redis_url,
+                socket_timeout=2,
+                socket_connect_timeout=2,
+            )
+            try:
+                await client.ping()
+            finally:
+                await client.aclose()
             return {
-                "tier": "Hot (ARQ Queue & Checkpoints)",
-                "provider": "Upstash Redis",
-                "status": "connected"
+                **base,
+                "status": "connected",
+                "latency_ms": round((perf_counter() - started) * 1000, 2),
             }
-        except Exception as e:
+        except Exception as exc:
             return {
-                "tier": "Hot (ARQ Queue & Checkpoints)",
+                **base,
                 "status": "error",
-                "message": str(e)
+                "message": str(exc),
+                "latency_ms": round((perf_counter() - started) * 1000, 2),
             }
 
     @staticmethod
     async def check_r2_storage() -> Dict[str, Any]:
-        """Tests Cloudflare R2 (S3-compatible) blob storage access."""
-        account_id = os.getenv("CLOUDFLARE_R2_ACCOUNT_ID", "")
-        access_key = os.getenv("CLOUDFLARE_R2_ACCESS_KEY_ID", "")
-
-        if not account_id or "your-cloudflare" in account_id or not access_key:
+        """Probes Cloudflare R2 with a real signed HEAD bucket request (Issue #13)."""
+        storage = R2StorageService()
+        base = {
+            "tier": "Cold (Binary Blobs: .PNG, .PLY, .STEP, .STL)",
+            "provider": "Cloudflare R2 (S3-Compatible)",
+            "bucket": storage.bucket,
+        }
+        if not storage.is_r2_configured:
             return {
-                "tier": "Cold (Binary Blobs: .PNG, .PLY, .STEP, .STL)",
-                "provider": "Cloudflare R2 (S3-Compatible)",
-                "status": "dev_mock_connected",
-                "note": "Provide CLOUDFLARE_R2_ACCESS_KEY_ID in .env for cloud bucket storage."
+                **base,
+                "status": "not_configured",
+                "note": "Provide CLOUDFLARE_R2_ACCOUNT_ID, ACCESS_KEY_ID and SECRET_ACCESS_KEY in .env.",
             }
 
-        return {
-            "tier": "Cold (Binary Blobs: .PNG, .PLY, .STEP, .STL)",
-            "provider": "Cloudflare R2",
-            "bucket": os.getenv("CLOUDFLARE_R2_BUCKET_NAME", "photocad-assets"),
-            "status": "connected"
-        }
+        def _head_bucket() -> int:
+            url = storage.generate_presigned_url("", method="HEAD", expires_in=60)
+            response = httpx.head(url, timeout=5.0, follow_redirects=False)
+            return int(response.status_code)
+
+        started = perf_counter()
+        try:
+            status_code = await asyncio.wait_for(asyncio.to_thread(_head_bucket), timeout=6.0)
+            latency_ms = round((perf_counter() - started) * 1000, 2)
+            if 200 <= status_code < 300:
+                return {**base, "status": "connected", "http_status": status_code, "latency_ms": latency_ms}
+            reason = (
+                "Invalid or unauthorized R2 credentials"
+                if status_code in (401, 403)
+                else f"R2 bucket request failed with HTTP {status_code}"
+            )
+            return {
+                **base,
+                "status": "error",
+                "http_status": status_code,
+                "message": reason,
+                "latency_ms": latency_ms,
+            }
+        except Exception as exc:
+            return {
+                **base,
+                "status": "error",
+                "message": f"R2 request failed: {exc}",
+                "latency_ms": round((perf_counter() - started) * 1000, 2),
+            }
 
     @staticmethod
     async def check_modal_gpu() -> Dict[str, Any]:
         """Tests Modal Serverless Cloud GPU health function."""
+        base = {
+            "tier": "Compute (Serverless Cloud GPU)",
+            "provider": "Modal (NVIDIA L4 / A10G)",
+            "target_gpu": "NVIDIA L4 (FP16 / BF16)",
+        }
         if not is_modal_configured():
             return {
-                "tier": "Compute (Serverless Cloud GPU)",
-                "provider": "Modal (NVIDIA L4 / A10G)",
-                "status": "dev_mock_connected",
-                "target_gpu": "NVIDIA L4 (FP16 / BF16)",
-                "note": "Run 'modal setup' or set MODAL_TOKEN_ID/MODAL_TOKEN_SECRET in .env to run live SAM 2.1 + Open3D GPU."
+                **base,
+                "status": "not_configured",
+                "note": "Run 'modal setup' or set MODAL_TOKEN_ID/MODAL_TOKEN_SECRET in .env to run live SAM 2.1 + Open3D GPU.",
             }
 
         def _probe_modal() -> Dict[str, Any]:
@@ -137,23 +212,21 @@ class CloudHealthService:
             res = await asyncio.wait_for(asyncio.to_thread(_probe_modal), timeout=5.0)
             set_modal_deploy_cache(True)
             return {
-                "tier": "Compute (Serverless Cloud GPU)",
+                **base,
                 "provider": "Modal (NVIDIA L4 BF16)",
                 "status": "connected",
                 "remote_telemetry": res,
             }
-        except Exception as e:
+        except Exception as exc:
             set_modal_deploy_cache(False)
             return {
-                "tier": "Compute (Serverless Cloud GPU)",
-                "provider": "Modal (NVIDIA L4)",
+                **base,
                 "status": "not_deployed",
-                "target_gpu": "NVIDIA L4",
                 "note": (
                     "Modal tokens loaded, but 'photocad-gpu' is not deployed. "
                     "Add a billing card at modal.com/settings/billing (free $30/mo credit) and run `modal deploy gpu_workers/modal_app.py`."
                 ),
-                "message": str(e),
+                "message": str(exc),
             }
 
     @classmethod
@@ -163,23 +236,32 @@ class CloudHealthService:
             cls.check_database(),
             cls.check_redis(),
             cls.check_r2_storage(),
-            cls.check_modal_gpu()
+            cls.check_modal_gpu(),
         )
 
-        modal_deployed = gpu_res.get("status") == "connected"
-        all_healthy = all(
-            tier.get("status") in ["connected", "dev_mock_connected", "simulated_ready"]
-            for tier in [db_res, redis_res, r2_res, gpu_res]
-        )
+        tiers = [db_res, redis_res, r2_res, gpu_res]
+        statuses = [tier.get("status") for tier in tiers]
+        if any(status == "error" for status in statuses):
+            overall = "error"
+        elif all(status == "connected" for status in statuses):
+            overall = "healthy"
+        elif any(status == "not_deployed" for status in statuses):
+            overall = "partial"
+        elif any(status == "not_configured" for status in statuses):
+            overall = "local_fallback"
+        else:
+            overall = "degraded"
 
         return {
-            "status": "healthy" if all_healthy else ("partial" if gpu_res.get("status") == "not_deployed" else "degraded"),
+            "status": overall,
             "architecture": "Zero-Heat Cloud-First (PCAD-SAD-002)",
-            "active_engines": detect_active_pipeline_engines(modal_deployed=modal_deployed),
+            "active_engines": detect_active_pipeline_engines(
+                modal_deployed=gpu_res.get("status") == "connected"
+            ),
             "cloud_tiers": {
                 "database_supabase": db_res,
                 "cache_redis_upstash": redis_res,
                 "storage_cloudflare_r2": r2_res,
-                "compute_modal_gpu": gpu_res
-            }
+                "compute_modal_gpu": gpu_res,
+            },
         }

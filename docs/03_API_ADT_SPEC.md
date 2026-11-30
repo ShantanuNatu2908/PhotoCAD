@@ -35,10 +35,12 @@
 | `GET` | `/api/v1/scans/{scan_id}` | Fetch current scan status, calibration info, and revision list. | Required |
 | `POST` | `/api/v1/scans/{scan_id}/views/{side}/confirm` | Confirm `.PNG` upload for a specific side (`front`, `back`, `left`, `right`, `top`, `bottom`) with client blur score. | Required |
 | `POST` | `/api/v1/scans/{scan_id}/calibrate` | Submit ArUco reference metadata or 2-point known dimension in $\text{mm}$. | Required |
-| `POST` | `/api/v1/scans/{scan_id}/generate` | Trigger the async Cloud GPU Fusion $\rightarrow$ LangGraph CAD pipeline. | Required |
+| `POST` | `/api/v1/scans/{scan_id}/generate` | Run the Cloud GPU Fusion $\rightarrow$ LangGraph CAD pipeline synchronously in the request. Long-running; may hit gateway timeouts. | Required |
 | `POST` | `/api/v1/scans/{scan_id}/refine` | Submit a natural-language parametric edit to resume the LangGraph checkpoint and generate a new CAD revision. | Required |
 | `GET` | `/api/v1/scans/{scan_id}/revisions/{rev}/artifacts` | Retrieve short-lived signed download URLs for `.STEP`, `.DXF`, `.STL`, `.PLY`, and `.py` files. | Required |
 | `DELETE` | `/api/v1/scans/{scan_id}` | Immediately purge scan metadata and all associated R2 blobs. | Required |
+
+> **Execution contract (Issue #7):** `POST /api/v1/scans/{scan_id}/fuse`, `/generate`, and `/refine` execute the full CV + LangGraph pipeline inside the HTTP request and return the completed revision with `200`. They do **not** enqueue an ARQ job. `POST /api/generate/trigger` creates a generation row, returns it with `200`, and runs the pipeline as a FastAPI `BackgroundTask`; poll `GET /api/generate/{generation_id}` for status. No ARQ worker is deployed in this build.
 
 ### Key Request / Response Payloads
 

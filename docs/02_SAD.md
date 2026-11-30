@@ -35,7 +35,7 @@ PhotoCAD adopts a **Decoupled Thin-Client + Serverless Cloud GPU + Stateful Agen
 |  - Raw 6-Side Keyframes (24h TTL)    |<->|  - Auth & Session Management     |
 |  - Masked Views & Depth Maps         |   |  - Pre-Signed URL Signing        |
 |  - Fused Point Clouds (.PLY)         |   |  - WebSocket Connection Hub      |
-|  - Exported .STEP, .DXF, .STL, .py   |   |  - ARQ Async Job Dispatcher      |
+|  - Exported .STEP, .DXF, .STL, .py   |   |  - Sync + BackgroundTasks        |
 +--------------------+-----------------+   +--------+----------------+--------+
                      ^                              |                |
                      |                              v                v
@@ -73,7 +73,7 @@ PhotoCAD adopts a **Decoupled Thin-Client + Serverless Cloud GPU + Stateful Agen
 
 ### 3.2 Control Plane API (`backend/`)
 * **Framework:** FastAPI (Python 3.12, managed via `uv`), Pydantic v2, Async SQLAlchemy 2.0.
-* **Job Orchestration:** Uses **ARQ** (async Redis-backed worker queue) to dispatch non-blocking CV and LangGraph pipelines while FastAPI streams status updates over WebSockets via Redis Pub/Sub.
+* **Job Orchestration (Issue #7):** Scan fusion, generation, and refinement currently run synchronously inside the FastAPI request. `POST /api/generate/trigger` uses a FastAPI `BackgroundTask` and is polled via `GET /api/generate/{generation_id}`. WebSockets stream progress. There is no ARQ worker in this build; ARQ remains a future migration path for long jobs that hit gateway timeouts.
 
 ### 3.3 Serverless GPU Compute Plane (`gpu_workers/` on Modal)
 Running on **Modal** (`@app.function(gpu="L4", scaledown_window=60)`), all neural inference runs in `torch.bfloat16` / `FP16`:
@@ -96,7 +96,7 @@ Running on **Modal** (`@app.function(gpu="L4", scaledown_window=60)`), all neura
 
 | Tier | Service | Data Stored | Architectural Notes |
 | :--- | :--- | :--- | :--- |
-| **Hot Tier** | **Redis 8.0+ (Redis Cloud / Stack)** | LangGraph Checkpoints (`langgraph-checkpoint-redis`), ARQ Job Queues, WebSocket Pub/Sub events. | **Critical Note:** `langgraph-checkpoint-redis` requires `RediSearch` and `RedisJSON` modules (bundled natively in Redis 8.0+). If deploying on a serverless Redis provider lacking those modules (e.g., standard Upstash), route LangGraph checkpointing to `AsyncPostgresSaver` on Supabase while keeping Redis for Pub/Sub and ARQ queues. |
+| **Hot Tier** | **Redis 8.0+ (Redis Cloud / Stack)** | LangGraph Checkpoints (`langgraph-checkpoint-redis`) and WebSocket Pub/Sub events. | **Critical Note:** `langgraph-checkpoint-redis` requires `RediSearch` and `RedisJSON` modules (bundled natively in Redis 8.0+). If deploying on a serverless Redis provider lacking those modules (e.g., standard Upstash), route LangGraph checkpointing to `AsyncPostgresSaver` on Supabase while keeping Redis for Pub/Sub. ARQ queues are not active in this build. |
 | **Warm Tier** | **PostgreSQL 16 + `pgvector` (Supabase / Neon)** | User accounts, scan projects, view metadata, revision history, parametric JSON specs, and `build123d` API documentation embeddings (`HNSW` index). | Single source of truth for relational integrity and agent RAG retrieval. |
 | **Cold Tier** | **Cloudflare R2 (S3-Compatible)** | Raw `.PNG` keyframes, alpha masks, `.PLY` point clouds, `.STEP`, `.DXF`, `.STL`, `.py` exports. | Zero egress fees for heavy 3D downloads; automated lifecycle rule purges raw user camera frames after $24\text{ hours}$. |
 

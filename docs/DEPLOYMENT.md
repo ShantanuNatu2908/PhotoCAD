@@ -13,7 +13,7 @@
 | **Control Plane API** | **Railway / Fly.io / Render** (`backend/`) | Python `3.12` + `uvicorn app.main:app --host 0.0.0.0 --port 8000` |
 | **Serverless GPU + OCP Sandbox** | **Modal** (`gpu_workers/modal_app.py`) | NVIDIA L4 (`scaledown_window=60`), cached `/root/.cache` volume, `block_network=True` CAD sandbox |
 | **Warm Tier Database** | **Supabase** (`PostgreSQL 16 + pgvector`) | Session storage + HNSW embeddings index for `build123d` RAG |
-| **Hot Tier Cache & State** | **Redis Cloud 8.0+** (or **Upstash**) | WebSocket Pub/Sub, ARQ job queues, LangGraph checkpoint persistence |
+| **Hot Tier Cache & State** | **Redis Cloud 8.0+** (or **Upstash**) | WebSocket Pub/Sub, LangGraph checkpoint persistence (no ARQ worker in this build) |
 | **Cold Tier Object Storage** | **Cloudflare R2** | Pre-signed SigV4 uploads; 24-hour lifecycle expiration rule on `uploads/*` raw user PNGs |
 
 ---
