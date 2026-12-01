@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from app.core.cloud_auth import is_valid_secret
 from app.core.config import settings
@@ -103,6 +103,26 @@ def is_anthropic_cooled_down() -> bool:
     return all(is_model_cooled_down("anthropic", m) for m in ANTHROPIC_FALLBACK_CHAIN)
 
 
+def _build_provider_candidates(
+    provider: str,
+    model_names: List[str],
+    build_model: Callable[[str], Any],
+) -> List[Tuple[str, str, Any]]:
+    """Builds one provider's candidates without turning local setup errors into health failures."""
+    entries: List[Tuple[str, str, Any]] = []
+    for model_name in model_names:
+        if is_model_cooled_down(provider, model_name):
+            continue
+        try:
+            llm = build_model(model_name)
+        except Exception:
+            # Constructor/schema errors are local setup failures. Skip this model for
+            # the current request, while leaving cloud health cooldowns for invoke errors.
+            continue
+        entries.append((provider, model_name, llm))
+    return entries
+
+
 def build_llm_candidates(
     override_env: Optional[str] = None,
     temperature: float = 0.1,
@@ -115,8 +135,6 @@ def build_llm_candidates(
     """
     gemini_key = settings.GEMINI_API_KEY or os.getenv("GEMINI_API_KEY", "")
     anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
-    llm: Any
-
     gemini_entries: List[Tuple[str, str, Any]] = []
     if is_valid_secret(gemini_key, "your-gemini"):
         try:
@@ -124,21 +142,19 @@ def build_llm_candidates(
         except Exception:
             pass
         else:
-            for model_name in resolve_gemini_model_chain(override_env):
-                if is_model_cooled_down("gemini", model_name):
-                    continue
-                try:
-                    llm = ChatGoogleGenerativeAI(
-                        model=model_name,
-                        google_api_key=gemini_key,
-                        temperature=temperature,
-                    )
-                    if structured_schema is not None:
-                        llm = llm.with_structured_output(structured_schema)
-                except Exception as exc:
-                    record_model_failure("gemini", model_name, str(exc))
-                    continue
-                gemini_entries.append(("gemini", model_name, llm))
+            def build_gemini(model_name: str) -> Any:
+                llm = ChatGoogleGenerativeAI(
+                    model=model_name,
+                    google_api_key=gemini_key,
+                    temperature=temperature,
+                )
+                if structured_schema is not None:
+                    return llm.with_structured_output(structured_schema)
+                return llm
+
+            gemini_entries = _build_provider_candidates(
+                "gemini", resolve_gemini_model_chain(override_env), build_gemini
+            )
 
     anthropic_entries: List[Tuple[str, str, Any]] = []
     if is_valid_secret(anthropic_key, "your-anthropic"):
@@ -147,21 +163,19 @@ def build_llm_candidates(
         except Exception:
             pass
         else:
-            for model_name in ANTHROPIC_FALLBACK_CHAIN:
-                if is_model_cooled_down("anthropic", model_name):
-                    continue
-                try:
-                    llm = ChatAnthropic(  # type: ignore[call-arg]
-                        model=model_name,
-                        api_key=anthropic_key,  # type: ignore[arg-type]
-                        temperature=temperature,
-                    )
-                    if structured_schema is not None:
-                        llm = llm.with_structured_output(structured_schema)
-                except Exception as exc:
-                    record_model_failure("anthropic", model_name, str(exc))
-                    continue
-                anthropic_entries.append(("anthropic", model_name, llm))
+            def build_anthropic(model_name: str) -> Any:
+                llm = ChatAnthropic(  # type: ignore[call-arg]
+                    model=model_name,
+                    api_key=anthropic_key,  # type: ignore[arg-type]
+                    temperature=temperature,
+                )
+                if structured_schema is not None:
+                    return llm.with_structured_output(structured_schema)
+                return llm
+
+            anthropic_entries = _build_provider_candidates(
+                "anthropic", list(ANTHROPIC_FALLBACK_CHAIN), build_anthropic
+            )
 
     if prefer_anthropic:
         return anthropic_entries + gemini_entries

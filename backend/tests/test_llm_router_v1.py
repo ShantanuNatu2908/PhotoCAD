@@ -46,7 +46,40 @@ def test_build_llm_candidates_falls_back_after_gemini_constructor_failure(monkey
 
     assert [candidate[1] for candidate in candidates] == ["available"]
     assert constructor.call_count == 2
-    assert is_model_cooled_down("gemini", "invalid") is True
+    # Local constructor failures must not make diagnostics report a cloud cooldown.
+    assert is_model_cooled_down("gemini", "invalid") is False
+
+
+def test_build_llm_candidates_falls_back_after_anthropic_constructor_failure(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-ant-key")
+    runnable = object()
+    constructor = MagicMock(side_effect=[RuntimeError("unsupported model"), runnable])
+    module = ModuleType("langchain_anthropic")
+    module.ChatAnthropic = constructor
+
+    with (
+        patch.dict("sys.modules", {"langchain_anthropic": module}),
+        patch("app.agents.llm_router.is_valid_secret", side_effect=lambda secret, *_: secret == "test-ant-key"),
+        patch("app.agents.llm_router.ANTHROPIC_FALLBACK_CHAIN", ("unsupported", "available")),
+    ):
+        candidates = build_llm_candidates()
+
+    assert candidates == [("anthropic", "available", runnable)]
+    assert constructor.call_count == 2
+    assert is_model_cooled_down("anthropic", "unsupported") is False
+
+
+def test_anthropic_setup_failure_does_not_hide_configured_model_from_diagnostics(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-ant-key")
+    module = ModuleType("langchain_anthropic")
+    module.ChatAnthropic = MagicMock(side_effect=RuntimeError("local setup failed"))
+
+    with patch.dict("sys.modules", {"langchain_anthropic": module}):
+        build_llm_candidates()
+
+    assert "Claude Sonnet 4.5" in detect_active_pipeline_engines()["llm_vlm"]
+    assert module.ChatAnthropic.call_count == 1
 
 
 def test_build_llm_candidates_falls_back_after_anthropic_schema_failure(monkeypatch):
@@ -69,7 +102,7 @@ def test_build_llm_candidates_falls_back_after_anthropic_schema_failure(monkeypa
 
     assert candidates == [("anthropic", "available", runnable)]
     assert constructor.call_count == 2
-    assert is_model_cooled_down("anthropic", "unsupported") is True
+    assert is_model_cooled_down("anthropic", "unsupported") is False
 
 
 def test_invoke_with_failover_skips_cooled_down_and_falls_back():
