@@ -6,10 +6,11 @@ All LLM/Modal calls are mocked so zero external API quota is consumed.
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from app.agents.llm_router import (
+    build_llm_candidates,
     clear_model_cooldowns,
     invoke_with_failover,
     is_model_cooled_down,
@@ -28,6 +29,80 @@ def test_deprecated_gemini_3_pro_resolves_to_live_gemini_flash(monkeypatch):
     assert chain[0] == "gemini-3.5-flash"
     assert "gemini-3.1-flash-lite" in chain
     assert "gemini-3-pro" not in chain
+
+
+def test_build_llm_candidates_falls_back_after_gemini_constructor_failure(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    constructor = MagicMock(side_effect=[RuntimeError("unknown model"), object()])
+    module = ModuleType("langchain_google_genai")
+    module.ChatGoogleGenerativeAI = constructor
+
+    with (
+        patch.dict("sys.modules", {"langchain_google_genai": module}),
+        patch("app.agents.llm_router.is_valid_secret", side_effect=lambda secret, *_: secret == "test-gem-key"),
+        patch("app.agents.llm_router.resolve_gemini_model_chain", return_value=["invalid", "available"]),
+    ):
+        candidates = build_llm_candidates()
+
+    assert [candidate[1] for candidate in candidates] == ["available"]
+    assert constructor.call_count == 2
+    # Local constructor failures must not make diagnostics report a cloud cooldown.
+    assert is_model_cooled_down("gemini", "invalid") is False
+
+
+def test_build_llm_candidates_falls_back_after_anthropic_constructor_failure(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-ant-key")
+    runnable = object()
+    constructor = MagicMock(side_effect=[RuntimeError("unsupported model"), runnable])
+    module = ModuleType("langchain_anthropic")
+    module.ChatAnthropic = constructor
+
+    with (
+        patch.dict("sys.modules", {"langchain_anthropic": module}),
+        patch("app.agents.llm_router.is_valid_secret", side_effect=lambda secret, *_: secret == "test-ant-key"),
+        patch("app.agents.llm_router.ANTHROPIC_FALLBACK_CHAIN", ("unsupported", "available")),
+    ):
+        candidates = build_llm_candidates()
+
+    assert candidates == [("anthropic", "available", runnable)]
+    assert constructor.call_count == 2
+    assert is_model_cooled_down("anthropic", "unsupported") is False
+
+
+def test_anthropic_setup_failure_does_not_hide_configured_model_from_diagnostics(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "test-gem-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-ant-key")
+    module = ModuleType("langchain_anthropic")
+    module.ChatAnthropic = MagicMock(side_effect=RuntimeError("local setup failed"))
+
+    with patch.dict("sys.modules", {"langchain_anthropic": module}):
+        build_llm_candidates()
+
+    assert "Claude Sonnet 4.5" in detect_active_pipeline_engines()["llm_vlm"]
+    assert module.ChatAnthropic.call_count == 1
+
+
+def test_build_llm_candidates_falls_back_after_anthropic_schema_failure(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-ant-key")
+    unavailable = MagicMock()
+    unavailable.with_structured_output.side_effect = RuntimeError("schema unsupported")
+    runnable = object()
+    available = MagicMock()
+    available.with_structured_output.return_value = runnable
+    constructor = MagicMock(side_effect=[unavailable, available])
+    module = ModuleType("langchain_anthropic")
+    module.ChatAnthropic = constructor
+
+    with (
+        patch.dict("sys.modules", {"langchain_anthropic": module}),
+        patch("app.agents.llm_router.is_valid_secret", side_effect=lambda secret, *_: secret == "test-ant-key"),
+        patch("app.agents.llm_router.ANTHROPIC_FALLBACK_CHAIN", ("unsupported", "available")),
+    ):
+        candidates = build_llm_candidates(structured_schema=object())
+
+    assert candidates == [("anthropic", "available", runnable)]
+    assert constructor.call_count == 2
+    assert is_model_cooled_down("anthropic", "unsupported") is False
 
 
 def test_invoke_with_failover_skips_cooled_down_and_falls_back():
